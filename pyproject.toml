@@ -1,0 +1,41 @@
+[project]
+name = "shanyang-claw"
+version = "0.1.0"
+description = "ShanYangClaw —— 开源、可自部署、多模型路由、多渠道接入的开发场景 Agent Claw"
+requires-python = ">=3.11"
+
+dependencies = [
+    "deepagents>=0.6.0",
+    "langchain>=1.1.0",
+    "langgraph>=1.1.0",
+    "langchain-openai>=0.3.0",
+    "langgraph-checkpoint-postgres>=3.0.0",
+    "psycopg[binary,pool]>=3.2.0",
+    "redis>=5.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "loguru>=0.7.0",
+    "pydantic-settings>=2.0.0",
+    "python-dotenv>=1.0.0",
+    "daytona>=0.189.0",
+    "langchain-daytona>=0.0.7",
+    "langchain-mcp-adapters>=0.3.0",
+    "lark-oapi>=1.6.8",
+    "arq>=0.28.0",
+    "slowapi>=0.1.10",
+    "prometheus-client>=0.25.0",
+    "locust>=2.44.4",
+    "gunicorn>=26.0.0",
+]
+
+[project.optional-dependencies]
+mcp = ["langchain-mcp-adapters>=0.1.0"]
+sandbox = ["langchain-modal>=0.0.1"]
+redis-graph = ["langgraph-checkpoint-redis>=0.4.0"]
+vectorstore = ["langchain-postgres>=0.0.12"]
+serving = ["arq>=0.26.0", "slowapi>=0.1.9", "sse-starlette>=2.1.0"]
+deploy = ["gunicorn>=22.0.0"]
+obs = ["langsmith>=0.3.0", "prometheus-client>=0.20.0", "locust>=2.29.0"]
+
+[tool.uv]
+package = false

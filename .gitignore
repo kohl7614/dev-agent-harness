@@ -1,0 +1,22 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+# secrets / local env
+.env
+.env.*
+!.env.example
+
+# IDE / runtime
+.idea/
+logs/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+loadtest/results*
