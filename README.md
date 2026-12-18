@@ -1,6 +1,6 @@
 # ShanYangClaw · 山羊
 
-> 一个可自部署、多渠道接入的 **Dev 场景 Agent 工程框架**
+> 一个开源、可自部署、多渠道接入的 **Dev 场景 Agent 工程框架**
 >
 > 把不可控的大模型，套进可控的 **Harness 工程骨架**
 
@@ -9,6 +9,7 @@
 [![DeepAgents](https://img.shields.io/badge/DeepAgents-0.6.x-5C8D76)](https://github.com/langchain-ai/deepagents)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![CI](https://github.com/kohl7614/shanyang-claw/actions/workflows/ci.yml/badge.svg)](https://github.com/kohl7614/shanyang-claw/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
 
@@ -369,3 +370,7 @@ sudo docker compose -f docker-compose.prod.yml --profile feishu up -d feishu
 - **HITL 是示例能力**（`examples/hitl_demo.py`），不是所有危险动作的默认审批流程。
 - 渠道入口默认使用单 Agent 路径；多子代理 + 外部沙箱的团队路径通过 `agent/dispatcher.run_issue` 接入，不能把两者当成默认同一条链路。
 - Docker Compose 是自部署参考实现，不等同于已经完成鉴权、公网暴露补强和生产加固的线上服务。
+
+## License
+
+MIT License. 见 [LICENSE](LICENSE)。
