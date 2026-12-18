@@ -1,6 +1,6 @@
 # ShanYangClaw · 山羊
 
-> 一个开源、可自部署、多渠道接入的 **Dev 场景 Agent 工程框架**
+> 一个可自部署、多渠道接入的 **Dev 场景 Agent 工程框架**
 >
 > 把不可控的大模型，套进可控的 **Harness 工程骨架**
 
@@ -8,6 +8,7 @@
 [![LangGraph](https://img.shields.io/badge/LangGraph-1.0+-1C3D5A)](https://langchain-ai.github.io/langgraph/)
 [![DeepAgents](https://img.shields.io/badge/DeepAgents-0.6.x-5C8D76)](https://github.com/langchain-ai/deepagents)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![CI](https://github.com/kohl7614/shanyang-claw/actions/workflows/ci.yml/badge.svg)](https://github.com/kohl7614/shanyang-claw/actions/workflows/ci.yml)
 
 ---
 
@@ -19,7 +20,7 @@
 
 > **Claw 调度、沙箱执行、密钥绝不进沙箱。**
 
-覆盖 Agent 工程从 **构建 → 隔离 → 多渠道接入 → 异步化 → 多租户治理 → 可观测 → 评估 → 压测 → 部署上线** 的完整生产链路。
+覆盖 Agent 工程从 **构建 → 隔离 → 多渠道接入 → 异步化 → 多租户治理 → 可观测 → 评估 → 压测 → 部署上线** 的工程链路；部分能力仍在接入，当前边界见文末「当前实现边界」。
 
 ## 核心特性
 
@@ -53,16 +54,16 @@
 ### 异步任务编排（双方案）
 
 - **方案一**：`BackgroundTasks + 任务状态表`——轻量、零新增组件
-- **方案二**：`arq + Redis` 队列——生产级、独立扩展 worker、可靠重试
-- **HITL 人在回路**：`interrupt_on + Command(resume)` 实现危险动作人工审批（示例：`examples/hitl_demo.py`）
+- **方案二**：`arq + Redis` 队列——独立扩展 worker、可靠重试
+- **HITL 人在回路（示例）**：`interrupt_on + Command(resume)` 实现危险动作人工审批（`examples/hitl_demo.py`；当前不是所有动作的默认审批）
 
 ### API 网关与多租户治理
 
-- API Key 鉴权 + 租户身份贯穿到 `thread_id` 派生层
-- SlowAPI 按租户分桶限流（Redis 多副本共享）
+- `/issues/secure` 支持 API Key 鉴权，租户身份贯穿到 `thread_id` 派生层；其他入口当前未强制认证（见「当前实现边界」）
+- SlowAPI 按租户/来源分桶限流（Redis 多副本共享，当前挂在 `/jobs` 入口）
 - Redis `SETNX + TTL` 原子幂等去重
 
-### 完整可观测体系
+### 可观测体系
 
 - **两层指标埋点**：HTTP 层 RED + Agent 层成本/Token/任务耗时
 - **Prometheus 多进程聚合**：正确处理 Gunicorn 多 worker 指标
@@ -72,7 +73,7 @@
 ### 质量保障闭环
 
 - **Eval 评估**：客观评分（沙箱 pytest 0/1）+ LLM 裁判 + 方差处理（均值±std）
-- **作为 CI 质量门禁**：Eval 退化即拒绝发版
+- **质量门禁（目标态）**：Eval 退化时非零退出；当前尚未自动接入 CI，CI 只跑单元测试
 - **Locust 压测**：分位数延迟分析 + 容量规划
 
 ## 🏗 项目架构
@@ -360,3 +361,11 @@ sudo docker compose -f docker-compose.prod.yml --profile feishu up -d feishu
 - `sandbox/` 同时包含自托管 Docker 沙箱（`runc` / `gVisor` / `Kata` 三档 runtime）和 Daytona 托管沙箱接入；Eval 的代码题会为当前沙箱重建绑定 backend 的 Agent，再执行隐藏测试。
 - 渠道入口默认不启用团队成员与沙箱。需要多租户、不可信代码执行时，请将 `agent/dispatcher.run_issue` 接入你的任务入口，并不要在宿主环境直接执行模型生成的命令。
 - Grafana 看板 JSON 是可直接导入的示例，面板查询与 `obs/metrics.py` 中的指标名称保持一致。
+
+## 当前实现边界
+
+- **API Key 鉴权当前只挂在 `/issues/secure`**；`/issues`、`/jobs`、`/tasks`、Webhook 等入口未统一强制认证。公开部署前应置于网关或内网之后。
+- **Eval 未接入 CI**：CI 只跑单元测试；Eval 需要模型 Key 和沙箱镜像，适合作为发版前的手动质量门禁。
+- **HITL 是示例能力**（`examples/hitl_demo.py`），不是所有危险动作的默认审批流程。
+- 渠道入口默认使用单 Agent 路径；多子代理 + 外部沙箱的团队路径通过 `agent/dispatcher.run_issue` 接入，不能把两者当成默认同一条链路。
+- Docker Compose 是自部署参考实现，不等同于已经完成鉴权、公网暴露补强和生产加固的线上服务。
