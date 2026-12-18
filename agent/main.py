@@ -12,7 +12,6 @@ from middleware.audit import ToolAuditMiddleware
 from middleware.concurrency import LLMConcurrencyMiddleware
 from middleware.context import RequestContextMiddleware
 from middleware.cost import CostMeterMiddleware
-from sandbox.manager import get_or_create_sandbox_backend
 from subagents.profiles import build_subagents
 from tools.mcp import MCPManager
 from tools.registry import get_tools
@@ -91,12 +90,13 @@ async def build_agent_with_mcp(
     )
 
 
-def build_team_agent(thread_id: str, user_id: str = "anonymous", channel: str = "cli"):
+async def build_team_agent(thread_id: str, user_id: str = "anonymous", channel: str = "cli"):
     """五子代理团队 + 沙箱后端（项目会 seed 进沙箱工作目录）。
 
-    返回 (agent, sandbox, client)，调用方在任务结束后负责清理沙箱。
+    返回 (agent, sandbox, client, backend)。按 SYC_SANDBOX_PROVIDER 选择
+    Docker 或 Daytona，调用方在任务结束后负责清理沙箱。
     """
-    sandbox_backend, sandbox, client, workdir = get_or_create_sandbox_backend(thread_id)
+    sandbox_backend, sandbox, client, workdir = await build_sandbox_backend(thread_id)
 
     agent = create_deep_agent(
         model=build_model(),
@@ -116,24 +116,24 @@ def build_team_agent(thread_id: str, user_id: str = "anonymous", channel: str = 
         subagents=build_subagents(workdir),
         skills=[f"{workdir}/skills"],
         memory=[f"{workdir}/AGENTS.md"],
-        middleware=[
-            RequestContextMiddleware(user_id=user_id, channel=channel),
-            ToolAuditMiddleware(),
-            CostMeterMiddleware(),
-        ],
+        middleware=_middleware(user_id, channel),
     )
     logger.info("DevMate 团队版构建完成：5 子代理 + 沙箱后端（项目已 seed 到 {}）", workdir)
-    return agent, sandbox, client
+    return agent, sandbox, client, sandbox_backend
 
 
-async def build_sandbox_backend():
-    """按 SYC_SANDBOX_PROVIDER 选用沙箱后端，返回 (backend, workdir)。"""
+async def build_sandbox_backend(thread_id: str = "default"):
+    """按 SYC_SANDBOX_PROVIDER 选用沙箱后端。
+
+    返回 (backend, sandbox, client, workdir)：
+      - Docker：backend/sandbox 是同一个 DockerSandbox，client 为 None；
+      - Daytona：backend 是 DaytonaSandbox，sandbox/client 用于生命周期管理。
+    """
     s = get_settings()
     if s.sandbox_provider == "docker":
         from sandbox.docker_manager import create_one_sandbox, seed_project
         sb = await create_one_sandbox()
         await seed_project(sb)
-        return sb, s.sandbox_workdir
+        return sb, sb, None, s.sandbox_workdir
     from sandbox.manager import get_or_create_sandbox_backend as get_backend
-    backend, sandbox, client, workdir = get_backend("default")
-    return backend, workdir
+    return get_backend(thread_id)

@@ -9,6 +9,7 @@ from langchain_core.utils.uuid import uuid7
 
 from agent.main import build_team_agent
 from infra.logging import get_logger
+from sandbox.manager import close_sandbox, download_artifacts
 
 logger = get_logger()
 
@@ -25,10 +26,10 @@ async def run_issue(
     若传了 fetch_paths，会在关闭沙箱前把这些文件取回，放进返回值的 "artifacts" 键，
     便于验证"agent 是否真的在沙箱里改了文件"。
     """
-    from sandbox.manager import download_artifacts
-
     thread_id = str(uuid7())
-    agent, sandbox, client = build_team_agent(thread_id, user_id=user_id, channel=channel)
+    agent, sandbox, client, backend = await build_team_agent(
+        thread_id, user_id=user_id, channel=channel
+    )
 
     try:
         result = await agent.ainvoke(
@@ -39,15 +40,15 @@ async def run_issue(
 
         # 在关闭沙箱前取回产物（验证 agent 真的改了文件 / 取回成果）
         if fetch_paths:
-            # 需要 backend 来 download；从 agent 拿不到，这里直接用 sandbox 重建一个轻量 backend
-            from langchain_daytona import DaytonaSandbox
-            artifacts = download_artifacts(DaytonaSandbox(sandbox=sandbox), fetch_paths)
+            # 用创建团队时拿到的 backend 取产物，不能写死 Daytona；
+            # Docker 和 Daytona 都实现 download_files。
+            artifacts = download_artifacts(backend, fetch_paths)
             result["artifacts"] = artifacts
         return result
     finally:
         # 关键：无论成功失败都回收沙箱，避免资源泄漏/持续计费（官方强调）
         try:
-            sandbox.stop()
+            await close_sandbox(sandbox)
             logger.info("沙箱已回收：thread_id={}", thread_id)
         except Exception as e:  # noqa: BLE001
             logger.warning("沙箱回收失败（thread_id={}）：{}", thread_id, e)

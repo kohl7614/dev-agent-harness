@@ -182,6 +182,8 @@ async def seed_project(
       - skills 相关功能会报 path_not_found
       - tests 目录不存在，无法跑测试验证
     所以在容器创建后、agent 开始工作前，必须把项目骨架拷进去。
+    根文件系统是 --read-only 的，不能用 docker cp 写 rootfs；这里统一走
+    DockerSandbox.upload_files，由它用 tar 流写入 /home/agent。
 
     参数
     ----
@@ -199,35 +201,37 @@ async def seed_project(
     # 若未指定项目根，则自动推断：本文件 -> sandbox/ -> 项目根/
     root = root or Path(__file__).resolve().parent.parent
 
-    cid = sandbox.container_id
-    workdir = sandbox.workdir
-
-    # 拷贝子目录
-    # docker cp 会把整个目录递归拷进容器
-    # 例如：docker cp /project/app  syc-sbx-xxxx:/home/agent/app
+    workdir = sandbox.workdir.rstrip("/")
+    files: list[tuple[str, bytes]] = []
     for sub in subdirs:
-        p = root / sub
-        if p.exists():
-            await _run(["docker", "cp", str(p), f"{cid}:{workdir}/{sub}"])
-        # 不存在的目录静默跳过——不是所有项目都有全部子目录
-
-    # 拷贝额外单文件
-    # 例如：docker cp /project/AGENTS.md  syc-sbx-xxxx:/home/agent/AGENTS.md
-    for f in extra_files:
-        fp = root / f
+        base = root / sub
+        if not base.exists():
+            continue
+        for path in base.rglob("*"):
+            rel = path.relative_to(root)
+            if not path.is_file() or "__pycache__" in rel.parts:
+                continue
+            if any(part.startswith(".") for part in rel.parts):
+                continue
+            files.append((f"{workdir}/{rel.as_posix()}", path.read_bytes()))
+    for fname in extra_files:
+        fp = root / fname
         if fp.is_file():
-            await _run(["docker", "cp", str(fp), f"{cid}:{workdir}/{f}"])
+            files.append((f"{workdir}/{fname}", fp.read_bytes()))
 
-    # 修正文件属主
-    # docker cp 拷进来的文件属主默认是 root:root，
-    # 但容器内进程以 uid=1000 运行（见 create_one_sandbox 的 --user 参数），
-    # 如果不 chown，agent 进程将无法修改这些文件（Permission denied）。
-    #
-    # -u 0 : 以 root 身份执行 chown（容器内普通用户没权限改属主）
-    # -R   : 递归修改整个工作目录下所有文件和子目录的属主为 1000:1000
-    await _run(["docker", "exec", "-u", "0", cid, "chown", "-R", "1000:1000", workdir])
+    if not files:
+        logger.warning("没有可 seed 的项目文件（app/ tests/ skills/ 都为空？）")
+        return
 
-    logger.info("项目已 seed 进容器 {}", cid)
+    results = await asyncio.to_thread(sandbox.upload_files, files)
+    failed = [r for r in results if getattr(r, "error", None)]
+    if failed:
+        first = failed[0]
+        raise RuntimeError(
+            f"seed 失败：{len(failed)}/{len(files)} 个文件"
+            f"（{getattr(first, 'path', '?')}：{getattr(first, 'error', '?')}）"
+        )
+    logger.info("项目已 seed 进容器 {}（{} 个文件）", sandbox.container_id, len(files))
 
 
 # ---------- 核心 API 3：销毁沙箱容器 ----------

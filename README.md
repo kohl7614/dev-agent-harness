@@ -219,6 +219,15 @@ curl -X POST http://localhost:8000/webhook/generic \
   -d '{"text":"用一句话解释幂等性","source":"cli","conversation_id":"demo"}'
 ```
 
+### 测试
+
+```bash
+uv sync
+uv run pytest -q
+```
+
+单元测试不需要模型 Key、PostgreSQL、Redis 或 Docker；`tests/test_orders.py` 是 DevMate 的目标业务样例，框架测试在 `tests/unit/`。
+
 ### 可选：构建沙箱镜像
 
 Eval 的代码题和自托管 Docker 沙箱需要先构建镜像：
@@ -340,15 +349,14 @@ sudo docker compose -f docker-compose.prod.yml --profile feishu up -d feishu
 
 1. **机制优先于提示词**：Reviewer 只读不靠"你不要改"的 prompt，靠 `FilesystemPermission` deny-write 机制
 2. **密钥绝不进沙箱**：Claw 主进程持有密钥，沙箱拿到的是短期 token 或代理后的接口
-3. **Eval 是 CI 的质量门禁**：不能量化的能力等于不存在；Agent 退化必须能在发版前被拦下
+3. **Eval 是质量门禁（目标态）**：`run_eval.py` 支持基线退化时非零退出；当前 CI 跑单元测试，Eval 需要模型 Key，尚未自动接入 CI
 4. **先单进程做对，再多副本扩展**：不要为了"显得分布式"上 RabbitMQ/K8s；Redis + arq 足够支撑你需要的复杂度
 5. **可观测的两层视角**：HTTP 接入层和 Agent 执行层各自有指标，没有这两层切分就没法定位瓶颈
 6. **渠道差异收敛在适配器**：核心业务只认 `InboundMessage`，加新渠道一行业务代码不改
 
 ## 实现说明
 
-- `agent/main.py` 提供两种构建方式：`build_agent` 是 API / 渠道 / 后台任务默认使用的单 Agent 服务路径（FilesystemBackend + 模型路由 + 持久化）；`build_team_agent` 与 `agent/dispatcher.run_issue` 提供多子代理 + 外部沙箱的团队路径。
-- `sandbox/` 同时包含自托管 Docker 沙箱（`runc` / `gVisor` / `Kata` 三档 runtime）和 Daytona 托管沙箱接入；Eval 的代码题使用 Docker 沙箱执行。
+- `agent/main.py` 提供两种构建方式：`build_agent` 是 API / 渠道 / 后台任务默认使用的单 Agent 服务路径（FilesystemBackend + 模型路由 + 持久化）；`build_team_agent` 与 `agent/dispatcher.run_issue` 提供多子代理 + 外部沙箱的团队路径，团队路径按 `SYC_SANDBOX_PROVIDER` 选择 Docker / Daytona，默认 Docker。
+- `sandbox/` 同时包含自托管 Docker 沙箱（`runc` / `gVisor` / `Kata` 三档 runtime）和 Daytona 托管沙箱接入；Eval 的代码题会为当前沙箱重建绑定 backend 的 Agent，再执行隐藏测试。
 - 渠道入口默认不启用团队成员与沙箱。需要多租户、不可信代码执行时，请将 `agent/dispatcher.run_issue` 接入你的任务入口，并不要在宿主环境直接执行模型生成的命令。
 - Grafana 看板 JSON 是可直接导入的示例，面板查询与 `obs/metrics.py` 中的指标名称保持一致。
-

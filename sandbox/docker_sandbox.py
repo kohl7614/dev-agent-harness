@@ -14,7 +14,7 @@
 本类的四个成员通过 docker 命令操作那个容器：
     - id              → 容器名，用于外部识别
     - execute         → docker exec 跑命令
-    - upload_files    → docker cp 把宿主文件拷进容器
+    - upload_files    → tar 流写进容器（rootfs 只读，docker cp 写不进去）
     - download_files  → docker cp 把容器文件拷出来读字节
 
 同步 vs 异步
@@ -25,9 +25,10 @@ BaseSandbox 基类会用 asyncio.to_thread 自动把它们包成异步版本（a
 """
 from __future__ import annotations
 
-import os
+import io
+import tarfile
 import subprocess
-import tempfile
+from pathlib import PurePosixPath
 
 from deepagents.backends.sandbox import BaseSandbox
 from deepagents.backends.protocol import (
@@ -133,54 +134,67 @@ class DockerSandbox(BaseSandbox):
 
         实现思路
         --------
-        docker cp 只能从宿主机路径拷文件到容器，不能直接传字节流，
-        所以需要先把字节写到宿主机临时文件，再 docker cp 进去。
+        根文件系统是只读的（--read-only），docker cp 会直接拒绝写容器 rootfs；
+        唯一可写的是工作目录 tmpfs。因此这里把全部文件打成 tar，通过 stdin
+        交给容器里的 GNU tar 解包，用 uid 1000 写入 /home/agent。
         """
-        results: list[FileUploadResponse] = []
+        if not files:
+            return []
+
+        workdir = self.workdir.rstrip("/")
+        allowed = [workdir, "/tmp"]
+        groups: dict[str, list[tuple[str, bytes]]] = {}
+        results: dict[str, FileUploadResponse] = {}
 
         for path, content in files:
+            if not path.startswith("/") or ".." in PurePosixPath(path).parts:
+                results[path] = FileUploadResponse(path=path, error="invalid_path")
+                continue
+            root = next((r for r in allowed if path.startswith(r + "/")), None)
+            if root is None:
+                results[path] = FileUploadResponse(path=path, error="outside_workspace")
+                continue
+            groups.setdefault(root, []).append((path, content))
+
+        for root, group in groups.items():
+            buf = io.BytesIO()
+            dirs = set()
+            with tarfile.open(fileobj=buf, mode="w") as tar:
+                for path, _ in group:
+                    parent = PurePosixPath(path).parent
+                    while str(parent) != root and str(parent) != "/":
+                        dirs.add(str(parent)[len(root) + 1:])
+                        parent = parent.parent
+                for directory in sorted(dirs):
+                    info = tarfile.TarInfo(name=directory + "/")
+                    info.type = tarfile.DIRTYPE
+                    info.mode = 0o755
+                    info.uid = info.gid = 1000
+                    info.uname = info.gname = "agent"
+                    tar.addfile(info)
+                for path, content in group:
+                    info = tarfile.TarInfo(name=path[len(root) + 1:])
+                    info.size = len(content)
+                    info.mode = 0o644
+                    info.uid = info.gid = 1000
+                    info.uname = info.gname = "agent"
+                    tar.addfile(info, io.BytesIO(content))
             try:
-                # 第一步：确保容器内目标目录存在
-                # 比如要写 /home/agent/app/utils/helper.py，
-                # 需要先确保 /home/agent/app/utils/ 目录存在
-                parent = os.path.dirname(path)
-                if parent:
-                    subprocess.run(
-                        ["docker", "exec", self.container_id, "mkdir", "-p", parent],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT,
-                        check=False,
-                    )
-
-                # 第二步：把字节内容写到宿主机的临时文件
-                # docker cp 需要一个宿主机上的文件路径作为源，没法直接传 bytes
-                with tempfile.NamedTemporaryFile(delete=False) as tmp:
-                    tmp.write(content)
-                    tmp_path = tmp.name
-
-                # 第三步：用 docker cp 把临时文件拷进容器的目标路径
-                cp = subprocess.run(
-                    ["docker", "cp", tmp_path, f"{self.container_id}:{path}"],
+                proc = subprocess.run(
+                    ["docker", "exec", "-i", "-u", "1000", self.container_id,
+                     "tar", "-x", "-C", root],
+                    input=buf.getvalue(),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                 )
-
-                # 第四步：清理宿主机上的临时文件
-                os.unlink(tmp_path)
-
-                # 根据 docker cp 的退出码判断成功/失败
-                if cp.returncode == 0:
-                    results.append(FileUploadResponse(path=path))
-                else:
-                    err = cp.stdout.decode("utf-8", errors="replace") or "upload_failed"
-                    results.append(FileUploadResponse(path=path, error=err))
-
+                err = None if proc.returncode == 0 else (
+                    proc.stdout.decode("utf-8", errors="replace") or "upload_failed"
+                )
             except Exception as e:  # noqa: BLE001
-                # 协议要求：部分成功，不抛异常
-                # 即使某个文件上传出错，也记录 error 并继续处理下一个
-                results.append(FileUploadResponse(path=path, error=str(e)))
-
-        return results
+                err = str(e)
+            for path, _ in group:
+                results[path] = FileUploadResponse(path=path, error=err) if err else FileUploadResponse(path=path)
+        return [results[path] for path, _ in files]
 
     # ---------- 必须实现 4：下载文件 ----------
 
@@ -201,32 +215,21 @@ class DockerSandbox(BaseSandbox):
 
         实现思路
         --------
-        与 upload_files 对称：docker cp 只能拷到宿主机路径，
-        所以先 docker cp 到临时文件，再读出字节，最后清理临时文件。
+        容器根文件系统是只读的，docker cp 在部分 Docker 版本会拒绝操作；
+        直接以 uid 1000 执行 `cat <path>` 把文件字节从 stdout 读出来。
         """
         results: list[FileDownloadResponse] = []
 
         for path in paths:
-            tmp_path = None
             try:
-                # 第一步：创建宿主机临时文件作为 docker cp 的目标
-                with tempfile.NamedTemporaryFile(delete=False) as tmp:
-                    tmp_path = tmp.name
-
-                # 第二步：用 docker cp 把容器内文件拷到宿主机临时文件
-                cp = subprocess.run(
-                    ["docker", "cp", f"{self.container_id}:{path}", tmp_path],
+                proc = subprocess.run(
+                    ["docker", "exec", "-u", "1000", self.container_id, "cat", path],
                     stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
+                    stderr=subprocess.PIPE,
                 )
-
-                if cp.returncode == 0:
-                    # 第三步：读出临时文件的全部字节内容
-                    with open(tmp_path, "rb") as f:
-                        data = f.read()
-                    results.append(FileDownloadResponse(path=path, content=data))
+                if proc.returncode == 0:
+                    results.append(FileDownloadResponse(path=path, content=proc.stdout))
                 else:
-                    # docker cp 失败，通常是容器内文件不存在
                     results.append(
                         FileDownloadResponse(path=path, content=None, error="file_not_found")
                     )
@@ -234,11 +237,5 @@ class DockerSandbox(BaseSandbox):
             except Exception as e:  # noqa: BLE001
                 # 协议要求：部分成功，不抛异常
                 results.append(FileDownloadResponse(path=path, content=None, error=str(e)))
-
-            finally:
-                # 无论成功还是失败，都要清理宿主机上的临时文件
-                # finally 保证即使出异常也能执行清理
-                if tmp_path and os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
 
         return results

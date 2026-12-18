@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 
 from infra.logging import get_logger
@@ -157,3 +158,20 @@ def download_artifacts(backend, sandbox_paths: list[str]) -> dict[str, bytes]:
         else:
             logger.warning("取回失败 {}：{}", getattr(r, "path", "?"), getattr(r, "error", "?"))
     return out
+
+
+async def close_sandbox(sandbox) -> None:
+    """按 provider 的接口回收沙箱。
+
+    Daytona 的 sandbox 是同步 stop()；自托管 Docker 由 docker_manager 销毁。
+    调用方只拿得到 sandbox 对象，不应该再关心 provider 差异。
+    """
+    stop = getattr(sandbox, "stop", None)
+    if stop is not None:
+        result = stop()
+        if inspect.isawaitable(result):
+            await result
+        return
+    from sandbox.docker_manager import destroy_sandbox
+
+    await destroy_sandbox(sandbox)
