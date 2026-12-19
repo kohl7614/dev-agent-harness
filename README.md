@@ -27,7 +27,7 @@
 
 ### Agent 工程骨架（Harness）
 
-- **主 Agent + 多 Subagent 协作**：Coder / Reviewer / Researcher 分工，基于 DeepAgents 原生路由
+- **主 Agent + 5 子代理协作**：planner（规划）/ researcher（调研）/ coder（编码）/ tester（测试）/ reviewer（只读审查）分工，基于 DeepAgents 原生路由
 - **AgentMiddleware 中间件链**：请求上下文 → 工具审计 → 成本计量 → LLM 并发限制 → 模型 fallback
 - **物理只读 Reviewer**：`FilesystemPermission` 机制层强约束，**不靠 prompt 自律**
 
@@ -100,7 +100,7 @@
 └──────────┬───────────────────────────────────────────────────┘
            ▼
 ┌──────────────────────────────────────────────────────────────┐
-│  主 Agent（DeepAgents）│ 路由 → 调度 Coder/Reviewer/Researcher │
+│  主 Agent（DeepAgents）│ 路由 → 调度 5 个专职子代理 │
 └──────────┬───────────────────────────────────────────────────┘
            ▼
 ┌──────────────────────────────────────────────────────────────┐
