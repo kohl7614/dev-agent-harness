@@ -1,4 +1,4 @@
-# ShanYangClaw · 山羊
+# Dev Agent Harness
 
 > 一个开源、可自部署、多渠道接入的 **Dev 场景 Agent 工程框架**
 >
@@ -8,18 +8,18 @@
 [![LangGraph](https://img.shields.io/badge/LangGraph-1.0+-1C3D5A)](https://langchain-ai.github.io/langgraph/)
 [![DeepAgents](https://img.shields.io/badge/DeepAgents-0.6.x-5C8D76)](https://github.com/langchain-ai/deepagents)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![CI](https://github.com/kohl7614/shanyang-claw/actions/workflows/ci.yml/badge.svg)](https://github.com/kohl7614/shanyang-claw/actions/workflows/ci.yml)
+[![CI](https://github.com/kohl7614/dev-agent-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/kohl7614/dev-agent-harness/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
 
 ##  项目简介
 
-**ShanYangClaw（山羊爪）** 是一款基于 **DeepAgents + LangGraph** 构建的、可自部署的 Dev 场景 Agent 工程框架。项目以 **"Agent Harness（智能体工程骨架）"** 为核心理念，落地一个真实可用的开发助手 **DevMate**：提供单 Agent 服务模式（API、渠道与后台任务）和多子代理 + 沙箱团队模式（复杂 Issue 与代码执行），并通过飞书 / Web / CLI / Webhook 多渠道接入。
+**Dev Agent Harness** 是一款基于 **DeepAgents + LangGraph** 构建的、可自部署的 Dev 场景 Agent 工程框架。项目以 **"Agent Harness（智能体工程骨架）"** 为核心理念，落地一个真实可用的开发助手 **DevMate**：提供单 Agent 服务模式（API、渠道与后台任务）和多子代理 + 沙箱团队模式（复杂 Issue 与代码执行），并通过飞书 / Web / CLI / Webhook 多渠道接入。
 
 整套系统遵循一条工程红线：
 
-> **Claw 调度、沙箱执行、密钥绝不进沙箱。**
+> **Harness 调度、沙箱执行、密钥绝不进沙箱。**
 
 覆盖 Agent 工程从 **构建 → 隔离 → 多渠道接入 → 异步化 → 多租户治理 → 可观测 → 评估 → 压测 → 部署上线** 的工程链路；部分能力仍在接入，当前边界见文末「当前实现边界」。
 
@@ -122,7 +122,7 @@
 ## 📁 项目结构
 
 ```
-shanyang-claw/
+dev-agent-harness/
 ├── api/                    # FastAPI 入口、路由、lifespan
 │   ├── app.py
 │   ├── routes/             # issues / jobs / tasks_bg / webhook
@@ -196,8 +196,8 @@ shanyang-claw/
 
 ```bash
 # 1. 克隆项目
-git clone https://github.com/kohl7614/shanyang-claw.git
-cd shanyang-claw
+git clone https://github.com/kohl7614/dev-agent-harness.git
+cd dev-agent-harness
 
 # 2. 装依赖（本地用 uv）
 uv sync
@@ -244,7 +244,7 @@ docker build -t shanyang-sandbox:latest sandbox/
 
 ```bash
 # 1. 上传项目到服务器
-cd /opt/shanyang-claw
+cd /opt/dev-agent-harness
 
 # 2. 配置 .env（host 用 compose 服务名 postgres/redis，不是 localhost）
 cp .env.example .env
@@ -350,7 +350,7 @@ sudo docker compose -f docker-compose.prod.yml --profile feishu up -d feishu
 贯穿整个项目的几条工程信念：
 
 1. **机制优先于提示词**：Reviewer 只读不靠"你不要改"的 prompt，靠 `FilesystemPermission` deny-write 机制
-2. **密钥绝不进沙箱**：Claw 主进程持有密钥，沙箱拿到的是短期 token 或代理后的接口
+2. **密钥绝不进沙箱**：Harness 主进程持有密钥，沙箱拿到的是短期 token 或代理后的接口
 3. **Eval 是质量门禁（目标态）**：`run_eval.py` 支持基线退化时非零退出；当前 CI 跑单元测试，Eval 需要模型 Key，尚未自动接入 CI
 4. **先单进程做对，再多副本扩展**：不要为了"显得分布式"上 RabbitMQ/K8s；Redis + arq 足够支撑你需要的复杂度
 5. **可观测的两层视角**：HTTP 接入层和 Agent 执行层各自有指标，没有这两层切分就没法定位瓶颈
